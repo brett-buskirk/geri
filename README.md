@@ -2,6 +2,10 @@
 
 The hunter of your GitHub estate — outdated deps, security advisories, and drift, run down in one sweep.
 
+<p align="center">
+  <img src="docs/geri-hunt.png" alt="geri hunt — a combined security &amp; freshness sweep across the estate" width="700">
+</p>
+
 In Norse myth Odin keeps two ravens, [`huginn`](https://github.com/brett-buskirk/huginn) (thought)
 and [`muninn`](https://github.com/brett-buskirk/muninn) (memory) — both read-only, reporting the
 estate's present and past. He also keeps two wolves, and the wolves have teeth. **Geri is the
