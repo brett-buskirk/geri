@@ -12,7 +12,7 @@ sibling **freki** is the one that removes things.
 
 > **v0.1 is a read-only scout** — it hunts and reports; it doesn't fix. All four hunting
 > commands (`alerts`/`deps`/`actions`/`hunt`) are built; see the [Roadmap](ROADMAP.md) for
-> what's left (a `shellcheck` CI gate, docs, and the v1.0 release).
+> what's left before v1.0.
 
 ## Install
 
@@ -75,6 +75,11 @@ config with detected defaults, then edit it. Config file:
 
 If `~/.config/huginn/config` exists and the matching `GERI_*` value is unset, geri falls back to
 huginn's `HUGINN_ROOT`/`HUGINN_OWNER`/`HUGINN_FAMILY`/`HUGINN_CONVENTIONS`.
+
+## Security
+
+geri is read-only and stores nothing beyond its own config file. See [SECURITY.md](SECURITY.md)
+for scope and how to report a vulnerability.
 
 ## License
 
