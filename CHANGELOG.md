@@ -6,6 +6,8 @@ All notable changes to geri are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-07-04
+
 ### Added
 - Initial scaffold.
 - `geri` dispatcher: config resolution (env → file → smart default, falling back to huginn's
