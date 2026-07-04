@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# geri — the hunter of your GitHub estate. Roams $GERI_ROOT (default ~/github-repos) and runs
+# down what's dangerous or stale: security alerts, outdated deps, supply-chain drift — aggregated
+# across every repo in one sweep. Odin's wolf — huginn/muninn's packmate. Read-only in v0.1: it
+# hunts and reports; it doesn't fix.
+#
+#   geri alerts | deps | actions | hunt | init
+#   run 'geri help' for the menu, or 'geri <command> help' for per-command detail.
+set -uo pipefail
+SELF="$(readlink -f "$0" 2>/dev/null || echo "$0")"; HERE="$(cd "$(dirname "$SELF")" && pwd)"
+
+# ── configuration — env  >  config file  >  smart defaults ────────────────
+CONFIG="${GERI_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/geri/config}"
+for _v in ROOT OWNER FAMILY CONVENTIONS; do eval "_env_$_v=\${GERI_$_v-}"; done
+[ -f "$CONFIG" ] && . "$CONFIG"
+
+# free config for huginn users — if GERI_* is unset, fall back to huginn's config
+HCONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/huginn/config"
+[ -f "$HCONFIG" ] && . "$HCONFIG"
+
+ROOT="${_env_ROOT:-${GERI_ROOT:-${HUGINN_ROOT:-$HOME/github-repos}}}"
+OWNER="${_env_OWNER:-${GERI_OWNER:-${HUGINN_OWNER:-}}}"                # resolved lazily — see need_owner
+FAMILY="${_env_FAMILY:-${GERI_FAMILY:-${HUGINN_FAMILY:-}}}"            # space-separated repos to exclude
+CONV="$ROOT/${_env_CONVENTIONS:-${GERI_CONVENTIONS:-${HUGINN_CONVENTIONS:-repo-conventions}}}"
+
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+  R=$'\e[31m'; G=$'\e[32m'; Y=$'\e[33m'; C=$'\e[36m'; M=$'\e[35m'; DIM=$'\e[2m'; BD=$'\e[1m'; X=$'\e[0m'
+else R=; G=; Y=; C=; M=; DIM=; BD=; X=; fi
+
+is_exempt(){ case " $FAMILY $CONV_EXEMPT " in *" $1 "*) return 0;; *) return 1;; esac; }  # HUGINN_FAMILY(+GERI_FAMILY) + conventions exemptions.json
+is_help(){ case "${1:-}" in help|-h|--help) return 0;; *) return 1;; esac; }
+repos(){ (cd "$ROOT" && for d in */; do [ -d "${d}.git" ] && echo "${d%/}"; done | sort); }
+need_owner(){ [ -n "$OWNER" ] && return 0; OWNER="$(gh api user --jq .login 2>/dev/null)"; [ -n "$OWNER" ] && return 0; printf "  ${R}no GitHub owner set.${X} Set GERI_OWNER, add it to %s, or run ${BD}geri init${X}.\n" "$CONFIG" >&2; return 1; }
+
+# exempt repos from the conventions data — the same list huginn/muninn skip
+CONV_EXEMPT=""
+[ -f "$CONV/exemptions.json" ] && CONV_EXEMPT="$(jq -r '.exempt[].repo' "$CONV/exemptions.json" 2>/dev/null | tr '\n' ' ')"
+
+# ── init (write a config file) ─────────────────────────────────────────────
+cmd_init(){
+  is_help "${1:-}" && { help_init; return 0; }
+  local force=0; [ "${1:-}" = "--force" ] && force=1
+  mkdir -p "$(dirname "$CONFIG")"
+  if [ -f "$CONFIG" ] && [ "$force" = 0 ]; then
+    printf "\n  config already exists → ${C}%s${X}\n  ${DIM}edit it directly, or 'geri init --force' to overwrite.${X}\n\n" "$CONFIG"; return 0
+  fi
+  local o; o="$(gh api user --jq .login 2>/dev/null)"
+  cat > "$CONFIG" <<CFG
+# geri configuration — https://github.com/brett-buskirk/geri
+GERI_OWNER="$o"
+GERI_ROOT="\$HOME/github-repos"
+GERI_FAMILY=""                       # space-separated repos to exclude from the hunt
+GERI_CONVENTIONS="repo-conventions"  # dir under GERI_ROOT with exemptions.json
+CFG
+  printf "\n  ${G}✓${X} wrote ${C}%s${X}\n\n" "$CONFIG"
+  sed 's/^/    /' "$CONFIG"
+  printf "\n  ${DIM}edit as needed — env vars (GERI_*) override the file. If unset here,\n"
+  printf "  GERI_ROOT/OWNER/FAMILY/CONVENTIONS still fall back to ~/.config/huginn/config when\n"
+  printf "  present, so this file only needs the keys you want to diverge on.${X}\n\n"
+}
+
+# ── not-yet-built commands — recognized, not implemented (see ROADMAP.md) ──
+cmd_notyet(){
+  printf "\n  ${Y}geri %s${X} isn't built yet ${DIM}— see ROADMAP.md for the phased plan.${X}\n\n" "$1"
+}
+
+# ── per-command help ────────────────────────────────────────────────────────
+help_init(){
+  printf "\n  ${BD}geri init${X} [--force]\n\n"
+  printf "  Write a config file (${DIM}%s${X}) with detected defaults — your GitHub\n" "$CONFIG"
+  printf "  login and estate root. Edit it afterward.\n\n"
+  printf "  ${BD}Config keys${X} ${DIM}(an env GERI_* var overrides the file)${X}\n"
+  printf "    GERI_ROOT · GERI_OWNER · GERI_FAMILY · GERI_CONVENTIONS\n\n"
+  printf "  ${DIM}If ~/.config/huginn/config exists and GERI_* is unset, geri falls back\n"
+  printf "  to its HUGINN_ROOT/HUGINN_OWNER/HUGINN_FAMILY — a huginn user gets a working\n"
+  printf "  geri with zero setup.${X}\n\n"
+}
+
+# ── help ────────────────────────────────────────────────────────────────────
+cmd_help(){
+  printf "\n  ${BD}geri${X} ${DIM}— the hunter of your GitHub estate · %s${X}\n\n" "$ROOT"
+  printf "  ${DIM}hunt${X} ${DIM}(not yet built — see ROADMAP.md)${X}\n"
+  printf "    ${BD}alerts${X}                 open Dependabot security alerts, estate-wide\n"
+  printf "    ${BD}deps${X}                   outdated dependencies across the estate\n"
+  printf "    ${BD}actions${X}                GitHub Actions pinned to a moving tag / outdated\n"
+  printf "    ${BD}hunt${X} [--md]            combined summary — alerts · deps · actions\n"
+  printf "  ${DIM}configure${X}\n"
+  printf "    ${BD}init${X} [--force]         write a geri config with detected defaults\n"
+  printf "    ${BD}help${X}                   this menu\n\n"
+  printf "  ${DIM}run${X} ${BD}geri <command> help${X} ${DIM}for details & options on any command.${X}\n\n"
+}
+
+case "${1:-help}" in
+  init) shift; cmd_init "$@";;
+  help|-h|--help) cmd_help;;
+  alerts|deps|actions|hunt) cmd_notyet "$1";;
+  *) printf "${R}unknown command: %s${X}\n" "$1"; cmd_help; exit 1;;
+esac
