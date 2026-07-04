@@ -21,3 +21,9 @@ All notable changes to geri are documented here. The format is based on
   (`@main`, `@beta`) is flagged as tracking a branch/channel.
 - `geri hunt` — the combined "what needs running down" summary across alerts/deps/actions,
   per repo, with an estate headline; `--md` emits a shareable Markdown briefing.
+- `shellcheck` CI gate (`.github/workflows/ci.yml`), a `SECURITY.md`, and a consolidated README.
+
+### Fixed
+- Removed dead `SELF`/`HERE` and unused `M` (magenta) variables carried over from huginn's
+  template; silenced the two expected `shellcheck` warnings (dynamic config sourcing, and the
+  deliberate color-in-format-string style shared with huginn/muninn) with scoped directives.

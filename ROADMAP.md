@@ -19,9 +19,9 @@ _What's planned for geri — check items off as they ship. Mirrors the phased pl
 - [x] `hunt` — combined summary across alerts/deps/actions, with `--md` briefing
 
 ## v0.5.0 — CI & docs
-- [ ] `shellcheck` gate in CI
-- [ ] Consolidated README
-- [ ] `SECURITY.md`
+- [x] `shellcheck` gate in CI
+- [x] Consolidated README
+- [x] `SECURITY.md`
 
 ## v1.0.0 — Release
 - [ ] Symlink install to `~/.local/bin/geri`

@@ -6,16 +6,18 @@
 #
 #   geri alerts | deps | actions | hunt | init
 #   run 'geri help' for the menu, or 'geri <command> help' for per-command detail.
+# shellcheck disable=SC2059  # color vars are fixed ANSI codes, deliberately embedded in format strings
 set -uo pipefail
-SELF="$(readlink -f "$0" 2>/dev/null || echo "$0")"; HERE="$(cd "$(dirname "$SELF")" && pwd)"
 
 # ── configuration — env  >  config file  >  smart defaults ────────────────
 CONFIG="${GERI_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/geri/config}"
 for _v in ROOT OWNER FAMILY CONVENTIONS; do eval "_env_$_v=\${GERI_$_v-}"; done
+# shellcheck disable=SC1090
 [ -f "$CONFIG" ] && . "$CONFIG"
 
 # free config for huginn users — if GERI_* is unset, fall back to huginn's config
 HCONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/huginn/config"
+# shellcheck disable=SC1090
 [ -f "$HCONFIG" ] && . "$HCONFIG"
 
 ROOT="${_env_ROOT:-${GERI_ROOT:-${HUGINN_ROOT:-$HOME/github-repos}}}"
@@ -24,8 +26,8 @@ FAMILY="${_env_FAMILY:-${GERI_FAMILY:-${HUGINN_FAMILY:-}}}"            # space-s
 CONV="$ROOT/${_env_CONVENTIONS:-${GERI_CONVENTIONS:-${HUGINN_CONVENTIONS:-repo-conventions}}}"
 
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
-  R=$'\e[31m'; G=$'\e[32m'; Y=$'\e[33m'; C=$'\e[36m'; M=$'\e[35m'; DIM=$'\e[2m'; BD=$'\e[1m'; X=$'\e[0m'
-else R=; G=; Y=; C=; M=; DIM=; BD=; X=; fi
+  R=$'\e[31m'; G=$'\e[32m'; Y=$'\e[33m'; C=$'\e[36m'; DIM=$'\e[2m'; BD=$'\e[1m'; X=$'\e[0m'
+else R=; G=; Y=; C=; DIM=; BD=; X=; fi
 
 is_exempt(){ case " $FAMILY $CONV_EXEMPT " in *" $1 "*) return 0;; *) return 1;; esac; }  # HUGINN_FAMILY(+GERI_FAMILY) + conventions exemptions.json
 is_help(){ case "${1:-}" in help|-h|--help) return 0;; *) return 1;; esac; }
@@ -123,7 +125,7 @@ cmd_alerts(){
     local d
     for d in "${!REPO_ROWS[@]}"; do printf '%s\n' "${REPO_ROWS[$d]}" | sed "s/^/${d}\t/"; done \
       | sort -t $'\t' -k2,2n -k1,1 \
-      | while IFS=$'\t' read -r repo rank sev num pkg summary; do
+      | while IFS=$'\t' read -r repo _ sev num pkg summary; do
           printf "  %s%-8s${X} ${BD}%-24s${X} ${DIM}#%s${X} %-14s %s\n" "$(sev_color "$sev")" "$sev" "$repo" "$num" "$pkg" "$summary"
         done
   else
@@ -131,7 +133,7 @@ cmd_alerts(){
     ordered="$(for k in "${!REPO_RANK[@]}"; do printf '%s\t%s\n' "${REPO_RANK[$k]}" "$k"; done | sort -t $'\t' -k1,1n -k2,2 | cut -f2)"
     while read -r d; do
       printf "\n  ${BD}%s${X}\n" "$d"
-      printf '%s\n' "${REPO_ROWS[$d]}" | sort -t $'\t' -k1,1n | while IFS=$'\t' read -r rank sev num pkg summary; do
+      printf '%s\n' "${REPO_ROWS[$d]}" | sort -t $'\t' -k1,1n | while IFS=$'\t' read -r _ sev num pkg summary; do
         printf "    %s%-8s${X} ${DIM}#%s${X} %-14s %s\n" "$(sev_color "$sev")" "$sev" "$num" "$pkg" "$summary"
       done
     done <<< "$ordered"
@@ -227,13 +229,14 @@ cmd_actions(){
     local GD="$ROOT/$d" wf
     while read -r wf; do
       [ -z "$wf" ] && continue
+      local wfname; wfname="$(basename "$wf")"
       local line
       while IFS= read -r line; do
         [[ "$line" =~ ^[[:space:]]*-?[[:space:]]*uses:[[:space:]]*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([A-Za-z0-9_./-]+) ]] || continue
         local action="${BASH_REMATCH[1]}" ref="${BASH_REMATCH[2]}"
         [[ "$action" == "$OWNER/"* ]] && continue          # third-party only, per repo-conventions §3
         [[ "$ref" =~ ^[0-9a-f]{40}$ ]] && continue         # already SHA-pinned
-        FOUND+=("$d"$'\x1f'"$(basename "$wf")"$'\x1f'"$action"$'\x1f'"$ref")
+        FOUND+=("$d"$'\x1f'"$wfname"$'\x1f'"$action"$'\x1f'"$ref")
       done < "$wf"
     done < <(workflow_files "$GD")
   done < <(repos)
