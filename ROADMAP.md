@@ -9,7 +9,7 @@ _What's planned for geri — check items off as they ship. Mirrors the phased pl
 - [x] Grouped help (`geri help`, `geri <command> help`)
 
 ## v0.2.0 — `alerts`
-- [ ] Open Dependabot security alerts aggregated across the estate, most-severe first
+- [x] Open Dependabot security alerts aggregated across the estate, most-severe first
 
 ## v0.3.0 — `deps`
 - [ ] Outdated dependencies / open Dependabot version-update PRs across the estate

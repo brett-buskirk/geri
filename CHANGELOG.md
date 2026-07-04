@@ -10,3 +10,6 @@ All notable changes to geri are documented here. The format is based on
 - Initial scaffold.
 - `geri` dispatcher: config resolution (env → file → smart default, falling back to huginn's
   config), estate model + `is_exempt` reuse, `init`, and grouped two-level help.
+- `geri alerts` — open Dependabot security alerts aggregated across the estate, most-severe
+  first, grouped by repo (`--flat` for a single severity-sorted list); repos without Dependabot
+  alerts enabled are counted, not treated as an error.

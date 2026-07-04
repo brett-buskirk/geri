@@ -11,7 +11,7 @@ Dependabot works one repo at a time; geri gives you the estate-wide picture at a
 sibling **freki** is the one that removes things.
 
 > **v0.1 is a read-only scout** — it hunts and reports; it doesn't fix. See the
-> [Roadmap](ROADMAP.md) for what's next (`hunt`/`alerts`/`deps`/`actions` land in v0.2–v0.4).
+> [Roadmap](ROADMAP.md) for what's next (`deps`/`actions`/`hunt` land in v0.3–v0.4).
 
 ## Install
 
@@ -32,8 +32,9 @@ geri init                                          # write a config with detecte
 ## Commands
 
 ```
+hunt
+  alerts [repo] [--flat]  open Dependabot security alerts, estate-wide
 hunt (not yet built — see ROADMAP.md)
-  alerts                 open Dependabot security alerts, estate-wide
   deps                   outdated dependencies across the estate
   actions                GitHub Actions pinned to a moving tag / outdated
   hunt [--md]            combined summary — alerts · deps · actions

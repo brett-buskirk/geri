@@ -31,6 +31,8 @@ is_exempt(){ case " $FAMILY $CONV_EXEMPT " in *" $1 "*) return 0;; *) return 1;;
 is_help(){ case "${1:-}" in help|-h|--help) return 0;; *) return 1;; esac; }
 repos(){ (cd "$ROOT" && for d in */; do [ -d "${d}.git" ] && echo "${d%/}"; done | sort); }
 need_owner(){ [ -n "$OWNER" ] && return 0; OWNER="$(gh api user --jq .login 2>/dev/null)"; [ -n "$OWNER" ] && return 0; printf "  ${R}no GitHub owner set.${X} Set GERI_OWNER, add it to %s, or run ${BD}geri init${X}.\n" "$CONFIG" >&2; return 1; }
+plural(){ [ "${1:-0}" = 1 ] && printf '' || printf 's'; }
+sev_color(){ case "$1" in critical) printf '%s' "$BD$R";; high) printf '%s' "$R";; medium) printf '%s' "$Y";; *) printf '%s' "$DIM";; esac; }
 
 # exempt repos from the conventions data — the same list huginn/muninn skip
 CONV_EXEMPT=""
@@ -59,12 +61,90 @@ CFG
   printf "  present, so this file only needs the keys you want to diverge on.${X}\n\n"
 }
 
+# ── alerts (open Dependabot security alerts, estate-wide) ─────────────────
+cmd_alerts(){
+  is_help "${1:-}" && { help_alerts; return 0; }
+  local flat=0 target=""
+  for a in "$@"; do case "$a" in
+    --flat) flat=1;; -*) printf "  ${Y}ignoring unknown option: %s${X}\n" "$a";; *) target="$a";;
+  esac; done
+  need_owner || return 1
+
+  printf "\n  ${BD}geri alerts${X}  ${DIM}· open Dependabot security alerts, estate-wide%s${X}\n" \
+    "$([ "$flat" = 1 ] && echo ' · flat')"
+  printf "  ${DIM}(network — one API call per repo)${X}\n\n"
+
+  local -A REPO_ROWS=() REPO_RANK=()
+  local total=0 checked=0 unavailable=0
+
+  while read -r d; do
+    [ -n "$target" ] && [ "$d" != "$target" ] && continue
+    is_exempt "$d" && continue
+    checked=$((checked+1))
+    local resp; resp="$(gh api "repos/$OWNER/$d/dependabot/alerts?state=open&per_page=100" 2>/dev/null)"
+    if ! jq -e 'type=="array"' >/dev/null 2>&1 <<<"$resp"; then unavailable=$((unavailable+1)); continue; fi
+    local n; n=$(jq 'length' <<<"$resp")
+    [ "$n" -eq 0 ] && continue
+
+    local rows; rows="$(jq -r '
+      def rank: {"critical":0,"high":1,"medium":2,"low":3}[.] // 4;
+      .[] | [(.security_advisory.severity|rank), .security_advisory.severity, (.number|tostring), .dependency.package.name, .security_advisory.summary] | @tsv
+    ' <<<"$resp")"
+    REPO_ROWS[$d]="$rows"
+    REPO_RANK[$d]="$(cut -f1 <<<"$rows" | sort -n | head -1)"
+    total=$((total + n))
+  done < <(repos)
+
+  if [ "$total" -eq 0 ]; then
+    printf "  ${G}✓ nothing open${X} ${DIM}(%d repo%s checked · %d without Dependabot alerts enabled)${X}\n\n" \
+      "$checked" "$(plural "$checked")" "$unavailable"
+    return 0
+  fi
+
+  if [ "$flat" = 1 ]; then
+    local d
+    for d in "${!REPO_ROWS[@]}"; do printf '%s\n' "${REPO_ROWS[$d]}" | sed "s/^/${d}\t/"; done \
+      | sort -t $'\t' -k2,2n -k1,1 \
+      | while IFS=$'\t' read -r repo rank sev num pkg summary; do
+          printf "  %s%-8s${X} ${BD}%-24s${X} ${DIM}#%s${X} %-14s %s\n" "$(sev_color "$sev")" "$sev" "$repo" "$num" "$pkg" "$summary"
+        done
+  else
+    local d ordered
+    ordered="$(for k in "${!REPO_RANK[@]}"; do printf '%s\t%s\n' "${REPO_RANK[$k]}" "$k"; done | sort -t $'\t' -k1,1n -k2,2 | cut -f2)"
+    while read -r d; do
+      printf "\n  ${BD}%s${X}\n" "$d"
+      printf '%s\n' "${REPO_ROWS[$d]}" | sort -t $'\t' -k1,1n | while IFS=$'\t' read -r rank sev num pkg summary; do
+        printf "    %s%-8s${X} ${DIM}#%s${X} %-14s %s\n" "$(sev_color "$sev")" "$sev" "$num" "$pkg" "$summary"
+      done
+    done <<< "$ordered"
+  fi
+
+  printf "\n  ${BD}%d${X} open alert%s ${DIM}across${X} ${BD}%d${X} repo%s" \
+    "$total" "$(plural "$total")" "${#REPO_ROWS[@]}" "$(plural "${#REPO_ROWS[@]}")"
+  [ "$unavailable" -gt 0 ] && printf " ${DIM}· %d checked without Dependabot alerts enabled${X}" "$unavailable"
+  printf "\n\n"
+}
+
 # ── not-yet-built commands — recognized, not implemented (see ROADMAP.md) ──
 cmd_notyet(){
   printf "\n  ${Y}geri %s${X} isn't built yet ${DIM}— see ROADMAP.md for the phased plan.${X}\n\n" "$1"
 }
 
 # ── per-command help ────────────────────────────────────────────────────────
+help_alerts(){
+  printf "\n  ${BD}geri alerts${X} [repo] [--flat]\n\n"
+  printf "  Open Dependabot security alerts across the estate, most-severe first.\n\n"
+  printf "  ${BD}Severity order${X}  ${BD}${R}critical${X} · ${R}high${X} · ${Y}medium${X} · ${DIM}low${X}\n\n"
+  printf "  ${BD}Arguments${X}\n"
+  printf "    repo            check a single repo instead of the whole estate\n\n"
+  printf "  ${BD}Options${X}\n"
+  printf "    --flat          one severity-sorted list across the estate, instead of\n"
+  printf "                    grouped by repo (worst repo first)\n\n"
+  printf "  ${DIM}Network — one 'gh api .../dependabot/alerts' call per repo (excludes exempt\n"
+  printf "  repos), the same cost class as 'huginn doctor'. A repo with Dependabot alerts\n"
+  printf "  disabled is counted separately, not treated as an error — enable it in that\n"
+  printf "  repo's Settings → Code security to have geri cover it.${X}\n\n"
+}
 help_init(){
   printf "\n  ${BD}geri init${X} [--force]\n\n"
   printf "  Write a config file (${DIM}%s${X}) with detected defaults — your GitHub\n" "$CONFIG"
@@ -79,8 +159,9 @@ help_init(){
 # ── help ────────────────────────────────────────────────────────────────────
 cmd_help(){
   printf "\n  ${BD}geri${X} ${DIM}— the hunter of your GitHub estate · %s${X}\n\n" "$ROOT"
+  printf "  ${DIM}hunt${X}\n"
+  printf "    ${BD}alerts${X} [repo] [--flat]  open Dependabot security alerts, estate-wide\n"
   printf "  ${DIM}hunt${X} ${DIM}(not yet built — see ROADMAP.md)${X}\n"
-  printf "    ${BD}alerts${X}                 open Dependabot security alerts, estate-wide\n"
   printf "    ${BD}deps${X}                   outdated dependencies across the estate\n"
   printf "    ${BD}actions${X}                GitHub Actions pinned to a moving tag / outdated\n"
   printf "    ${BD}hunt${X} [--md]            combined summary — alerts · deps · actions\n"
@@ -91,8 +172,9 @@ cmd_help(){
 }
 
 case "${1:-help}" in
-  init) shift; cmd_init "$@";;
+  init)   shift; cmd_init "$@";;
+  alerts) shift; cmd_alerts "$@";;
   help|-h|--help) cmd_help;;
-  alerts|deps|actions|hunt) cmd_notyet "$1";;
+  deps|actions|hunt) cmd_notyet "$1";;
   *) printf "${R}unknown command: %s${X}\n" "$1"; cmd_help; exit 1;;
 esac
