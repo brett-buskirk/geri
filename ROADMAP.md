@@ -25,7 +25,7 @@ _What's planned for geri — check items off as they ship. Mirrors the phased pl
 
 ## v1.0.0 — Release
 - [x] Symlink install to `~/.local/bin/geri`
-- [ ] Tagged `v1.0.0`, Definition of Done met
+- [x] Tagged `v1.0.0`, Definition of Done met
 
 ## Deferred (not before v1.0)
 - [ ] Teeth — `geri deps --open-prs`, `geri actions --pin`
