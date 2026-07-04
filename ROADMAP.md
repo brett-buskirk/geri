@@ -12,7 +12,7 @@ _What's planned for geri — check items off as they ship. Mirrors the phased pl
 - [x] Open Dependabot security alerts aggregated across the estate, most-severe first
 
 ## v0.3.0 — `deps`
-- [ ] Outdated dependencies / open Dependabot version-update PRs across the estate
+- [x] Outdated dependencies / open Dependabot version-update PRs across the estate
 
 ## v0.4.0 — `actions` + `hunt`
 - [ ] GitHub Actions pinned to a moving tag or outdated, estate-wide

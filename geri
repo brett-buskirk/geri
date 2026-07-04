@@ -33,6 +33,21 @@ repos(){ (cd "$ROOT" && for d in */; do [ -d "${d}.git" ] && echo "${d%/}"; done
 need_owner(){ [ -n "$OWNER" ] && return 0; OWNER="$(gh api user --jq .login 2>/dev/null)"; [ -n "$OWNER" ] && return 0; printf "  ${R}no GitHub owner set.${X} Set GERI_OWNER, add it to %s, or run ${BD}geri init${X}.\n" "$CONFIG" >&2; return 1; }
 plural(){ [ "${1:-0}" = 1 ] && printf '' || printf 's'; }
 sev_color(){ case "$1" in critical) printf '%s' "$BD$R";; high) printf '%s' "$R";; medium) printf '%s' "$Y";; *) printf '%s' "$DIM";; esac; }
+# epoch seconds -> short age ("2d", "5w", …)
+age_short(){
+  local now diff; now=$(date +%s); diff=$(( now - $1 )); [ "$diff" -lt 0 ] && diff=0
+  if   [ "$diff" -lt 3600 ];    then printf '%dm'  $(( diff/60 ))
+  elif [ "$diff" -lt 86400 ];   then printf '%dh'  $(( diff/3600 ))
+  elif [ "$diff" -lt 604800 ];  then printf '%dd'  $(( diff/86400 ))
+  elif [ "$diff" -lt 2592000 ]; then printf '%dw'  $(( diff/604800 ))
+  else                               printf '%dmo' $(( diff/2592000 ))
+  fi
+}
+manifest_ecosystem(){ case "$1" in
+  package.json) echo npm;; requirements.txt|Pipfile|pyproject.toml) echo pip;; Gemfile) echo bundler;;
+  go.mod) echo gomod;; Cargo.toml) echo cargo;; composer.json) echo composer;; pom.xml) echo maven;;
+  build.gradle|build.gradle.kts) echo gradle;; *.csproj) echo nuget;;
+esac; }
 
 # exempt repos from the conventions data — the same list huginn/muninn skip
 CONV_EXEMPT=""
@@ -125,6 +140,72 @@ cmd_alerts(){
   printf "\n\n"
 }
 
+# ── deps (outdated dependencies, estate-wide) ──────────────────────────────
+MANIFEST_FIND_EXPR=( -type f \( -name package.json -o -name requirements.txt -o -name Pipfile \
+  -o -name pyproject.toml -o -name Gemfile -o -name go.mod -o -name Cargo.toml -o -name composer.json \
+  -o -name pom.xml -o -name build.gradle -o -name build.gradle.kts -o -name '*.csproj' \) )
+
+cmd_deps(){
+  is_help "${1:-}" && { help_deps; return 0; }
+  local target=""
+  for a in "$@"; do case "$a" in -*) printf "  ${Y}ignoring unknown option: %s${X}\n" "$a";; *) target="$a";; esac; done
+  need_owner || return 1
+
+  printf "\n  ${BD}geri deps${X}  ${DIM}· outdated dependencies across the estate${X}\n"
+  printf "  ${DIM}(local — manifest scan · network — one estate-wide PR search)${X}\n\n"
+
+  # local, fast — a repo with a manifest but no dependabot.yml watching it
+  local -a UNMONITORED=()
+  while read -r d; do
+    [ -n "$target" ] && [ "$d" != "$target" ] && continue
+    is_exempt "$d" && continue
+    local GD="$ROOT/$d"
+    if [ -f "$GD/.github/dependabot.yml" ] || [ -f "$GD/.github/dependabot.yaml" ]; then continue; fi
+    local manifests; manifests="$(find "$GD" -maxdepth 2 \( -type d \( -name node_modules -o -name vendor -o -name dist -o -name build -o -name .git \) -prune \) -o "${MANIFEST_FIND_EXPR[@]}" -print 2>/dev/null)"
+    [ -z "$manifests" ] && continue
+    local ecos; ecos="$(xargs -n1 basename <<<"$manifests" | while read -r f; do manifest_ecosystem "$f"; done | sort -u | paste -sd, -)"
+    UNMONITORED+=("$d"$'\t'"$ecos")
+  done < <(repos)
+
+  # network, one search — open Dependabot version-update PRs across the estate
+  local -a UPDATES=()
+  local prrows; prrows="$(gh search prs --owner "$OWNER" --state open --author "app/dependabot" --limit 200 \
+    --json repository,number,title,createdAt --jq '.[] | [.repository.name,(.number|tostring),.title,.createdAt] | @tsv' 2>/dev/null | tr '\t' '\037')"
+  while IFS=$'\x1f' read -r repo num title created; do
+    [ -z "$repo" ] && continue
+    [ -n "$target" ] && [ "$repo" != "$target" ] && continue
+    is_exempt "$repo" && continue
+    local at; at="$(date -d "$created" +%s 2>/dev/null)" || continue
+    UPDATES+=("$at"$'\x1f'"$repo"$'\x1f'"$num"$'\x1f'"$title")
+  done <<< "$prrows"
+
+  if [ "${#UNMONITORED[@]}" -eq 0 ] && [ "${#UPDATES[@]}" -eq 0 ]; then
+    printf "  ${G}✓ nothing behind${X} ${DIM}(every manifest is watched, no open update PRs)${X}\n\n"
+    return 0
+  fi
+
+  if [ "${#UNMONITORED[@]}" -gt 0 ]; then
+    printf "  ${BD}unmonitored${X} ${DIM}(a manifest, no .github/dependabot.yml watching it)${X}\n"
+    local row repo ecos
+    for row in "${UNMONITORED[@]}"; do
+      IFS=$'\t' read -r repo ecos <<<"$row"
+      printf "    ${Y}∙${X} %-24s ${DIM}%s${X}\n" "$repo" "$ecos"
+    done
+    printf "\n"
+  fi
+
+  if [ "${#UPDATES[@]}" -gt 0 ]; then
+    printf "  ${BD}open update PRs${X} ${DIM}(oldest first)${X}\n"
+    printf '%s\n' "${UPDATES[@]}" | sort -t $'\x1f' -k1,1n | while IFS=$'\x1f' read -r at repo num title; do
+      printf "    ${DIM}%-4s${X} ${BD}%-24s${X} ${C}⑃${X} ${BD}#%s${X}  %s\n" "$(age_short "$at")" "$repo" "$num" "$title"
+    done
+    printf "\n"
+  fi
+
+  printf "  ${BD}%d${X} unmonitored repo%s ${DIM}·${X} ${BD}%d${X} open update PR%s\n\n" \
+    "${#UNMONITORED[@]}" "$(plural "${#UNMONITORED[@]}")" "${#UPDATES[@]}" "$(plural "${#UPDATES[@]}")"
+}
+
 # ── not-yet-built commands — recognized, not implemented (see ROADMAP.md) ──
 cmd_notyet(){
   printf "\n  ${Y}geri %s${X} isn't built yet ${DIM}— see ROADMAP.md for the phased plan.${X}\n\n" "$1"
@@ -145,6 +226,20 @@ help_alerts(){
   printf "  disabled is counted separately, not treated as an error — enable it in that\n"
   printf "  repo's Settings → Code security to have geri cover it.${X}\n\n"
 }
+help_deps(){
+  printf "\n  ${BD}geri deps${X} [repo]\n\n"
+  printf "  Outdated dependencies across the estate — two signals:\n\n"
+  printf "    ${BD}unmonitored${X}      a repo carries a manifest (package.json, go.mod, Cargo.toml, …)\n"
+  printf "                    but has no .github/dependabot.yml watching it — its staleness is\n"
+  printf "                    invisible until one is added\n"
+  printf "    ${BD}open update PRs${X}  Dependabot's own open version-update PRs, oldest first\n\n"
+  printf "  ${BD}Arguments${X}\n"
+  printf "    repo            check a single repo instead of the whole estate\n\n"
+  printf "  ${DIM}Local — the manifest scan is a bounded local find (depth 2, skips\n"
+  printf "  node_modules/vendor/dist/build). Network — one 'gh search prs' call covers\n"
+  printf "  open Dependabot PRs across the whole estate, the same one-call pattern as\n"
+  printf "  'huginn prs'.${X}\n\n"
+}
 help_init(){
   printf "\n  ${BD}geri init${X} [--force]\n\n"
   printf "  Write a config file (${DIM}%s${X}) with detected defaults — your GitHub\n" "$CONFIG"
@@ -161,8 +256,8 @@ cmd_help(){
   printf "\n  ${BD}geri${X} ${DIM}— the hunter of your GitHub estate · %s${X}\n\n" "$ROOT"
   printf "  ${DIM}hunt${X}\n"
   printf "    ${BD}alerts${X} [repo] [--flat]  open Dependabot security alerts, estate-wide\n"
+  printf "    ${BD}deps${X} [repo]            outdated dependencies across the estate\n"
   printf "  ${DIM}hunt${X} ${DIM}(not yet built — see ROADMAP.md)${X}\n"
-  printf "    ${BD}deps${X}                   outdated dependencies across the estate\n"
   printf "    ${BD}actions${X}                GitHub Actions pinned to a moving tag / outdated\n"
   printf "    ${BD}hunt${X} [--md]            combined summary — alerts · deps · actions\n"
   printf "  ${DIM}configure${X}\n"
@@ -174,7 +269,8 @@ cmd_help(){
 case "${1:-help}" in
   init)   shift; cmd_init "$@";;
   alerts) shift; cmd_alerts "$@";;
+  deps)   shift; cmd_deps "$@";;
   help|-h|--help) cmd_help;;
-  deps|actions|hunt) cmd_notyet "$1";;
+  actions|hunt) cmd_notyet "$1";;
   *) printf "${R}unknown command: %s${X}\n" "$1"; cmd_help; exit 1;;
 esac

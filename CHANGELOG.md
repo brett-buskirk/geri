@@ -13,3 +13,6 @@ All notable changes to geri are documented here. The format is based on
 - `geri alerts` — open Dependabot security alerts aggregated across the estate, most-severe
   first, grouped by repo (`--flat` for a single severity-sorted list); repos without Dependabot
   alerts enabled are counted, not treated as an error.
+- `geri deps` — outdated dependencies across the estate: repos with a manifest but no
+  `.github/dependabot.yml` watching it ("unmonitored"), plus Dependabot's own open
+  version-update PRs, oldest first.
