@@ -10,8 +10,9 @@ advisories, outdated dependencies, supply-chain drift — aggregated across ever
 Dependabot works one repo at a time; geri gives you the estate-wide picture at a glance. Geri's
 sibling **freki** is the one that removes things.
 
-> **v0.1 is a read-only scout** — it hunts and reports; it doesn't fix. See the
-> [Roadmap](ROADMAP.md) for what's next (`actions`/`hunt` land in v0.4).
+> **v0.1 is a read-only scout** — it hunts and reports; it doesn't fix. All four hunting
+> commands (`alerts`/`deps`/`actions`/`hunt`) are built; see the [Roadmap](ROADMAP.md) for
+> what's left (a `shellcheck` CI gate, docs, and the v1.0 release).
 
 ## Install
 
@@ -35,8 +36,7 @@ geri init                                          # write a config with detecte
 hunt
   alerts [repo] [--flat]  open Dependabot security alerts, estate-wide
   deps [repo]            outdated dependencies across the estate
-hunt (not yet built — see ROADMAP.md)
-  actions                GitHub Actions pinned to a moving tag / outdated
+  actions [repo]         GitHub Actions pinned to a moving tag / outdated
   hunt [--md]            combined summary — alerts · deps · actions
 configure
   init [--force]         write a geri config with detected defaults
@@ -47,11 +47,17 @@ Run **`geri <command> help`** for details and options on any command.
 
 ## How it works
 
-- **Derive, don't store** — every command (once built) is computed fresh from the GitHub API via
-  `gh`. No database, no cache — the same ethos as huginn/muninn.
+- **Derive, don't store** — every command is computed fresh from the GitHub API via `gh` (plus a
+  bounded local scan for `deps`/`actions`). No database, no cache — the same ethos as huginn/muninn.
 - **Reuses huginn's estate model and exemptions** — the estate is every directory under
   `$GERI_ROOT` containing a `.git`; a repo exempt from huginn (`exemptions.json` +
   `HUGINN_FAMILY`) is exempt from the hunt too.
+- **Aggregates Dependabot, doesn't reimplement it** — `alerts`/`deps` surface what Dependabot has
+  (or hasn't) already found across every repo; geri doesn't recompute per-package version
+  staleness itself.
+- **Most-severe/most-behind first** — `alerts` sorts by severity, `deps` update PRs by age, and
+  `actions` by how many major versions behind (or flags an unversioned branch/channel ref as the
+  riskiest case).
 - **Respects `NO_COLOR`** and non-TTY output.
 
 ## Configuration

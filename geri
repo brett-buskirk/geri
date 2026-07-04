@@ -48,6 +48,9 @@ manifest_ecosystem(){ case "$1" in
   go.mod) echo gomod;; Cargo.toml) echo cargo;; composer.json) echo composer;; pom.xml) echo maven;;
   build.gradle|build.gradle.kts) echo gradle;; *.csproj) echo nuget;;
 esac; }
+# leading major version number from a tag ("v4.1.0" / "4.1.0" -> "4"); empty if not version-shaped
+majnum(){ local v="$1"; v="${v#v}"; v="${v#V}"; [[ "$v" =~ ^([0-9]+) ]] && printf '%s' "${BASH_REMATCH[1]}"; }
+workflow_files(){ find "$1/.github/workflows" -maxdepth 1 -type f \( -name '*.yml' -o -name '*.yaml' \) 2>/dev/null; }
 
 # exempt repos from the conventions data — the same list huginn/muninn skip
 CONV_EXEMPT=""
@@ -206,9 +209,169 @@ cmd_deps(){
     "${#UNMONITORED[@]}" "$(plural "${#UNMONITORED[@]}")" "${#UPDATES[@]}" "$(plural "${#UPDATES[@]}")"
 }
 
-# ── not-yet-built commands — recognized, not implemented (see ROADMAP.md) ──
-cmd_notyet(){
-  printf "\n  ${Y}geri %s${X} isn't built yet ${DIM}— see ROADMAP.md for the phased plan.${X}\n\n" "$1"
+# ── actions (GitHub Actions pinned to a moving tag / outdated) ─────────────
+cmd_actions(){
+  is_help "${1:-}" && { help_actions; return 0; }
+  local target=""
+  for a in "$@"; do case "$a" in -*) printf "  ${Y}ignoring unknown option: %s${X}\n" "$a";; *) target="$a";; esac; done
+  need_owner || return 1
+
+  printf "\n  ${BD}geri actions${X}  ${DIM}· third-party Actions pinned to a moving tag or outdated${X}\n"
+  printf "  ${DIM}(local — workflow scan · network — one call per unique action)${X}\n\n"
+
+  # local, fast — every `uses: owner/repo@ref` not already pinned to a commit SHA
+  local -a FOUND=()
+  while read -r d; do
+    [ -n "$target" ] && [ "$d" != "$target" ] && continue
+    is_exempt "$d" && continue
+    local GD="$ROOT/$d" wf
+    while read -r wf; do
+      [ -z "$wf" ] && continue
+      local line
+      while IFS= read -r line; do
+        [[ "$line" =~ ^[[:space:]]*-?[[:space:]]*uses:[[:space:]]*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([A-Za-z0-9_./-]+) ]] || continue
+        local action="${BASH_REMATCH[1]}" ref="${BASH_REMATCH[2]}"
+        [[ "$action" == "$OWNER/"* ]] && continue          # third-party only, per repo-conventions §3
+        [[ "$ref" =~ ^[0-9a-f]{40}$ ]] && continue         # already SHA-pinned
+        FOUND+=("$d"$'\x1f'"$(basename "$wf")"$'\x1f'"$action"$'\x1f'"$ref")
+      done < "$wf"
+    done < <(workflow_files "$GD")
+  done < <(repos)
+
+  if [ "${#FOUND[@]}" -eq 0 ]; then
+    printf "  ${G}✓ every third-party action is SHA-pinned${X}\n\n"
+    return 0
+  fi
+
+  # network, one call per unique action — is the pinned tag behind the latest release?
+  local -A LATEST=()
+  local act
+  while read -r act; do
+    [ -z "$act" ] && continue
+    LATEST[$act]="$(gh api "repos/$act/releases/latest" --jq '.tag_name' 2>/dev/null)"
+  done < <(printf '%s\n' "${FOUND[@]}" | cut -d $'\x1f' -f3 | sort -u)
+
+  local row rows=""
+  for row in "${FOUND[@]}"; do
+    local d wf action ref; IFS=$'\x1f' read -r d wf action ref <<<"$row"
+    local latest="${LATEST[$action]:-}" rmaj lmaj gap status
+    rmaj="$(majnum "$ref")"; lmaj="$(majnum "$latest")"
+    if [ -n "$rmaj" ] && [ -n "$lmaj" ]; then
+      if [ "$lmaj" -gt "$rmaj" ]; then gap=$((lmaj-rmaj)); status="outdated → $latest"
+      else gap=0; status="current, unpinned"; fi
+    else
+      gap=9999; status="tracking a branch/channel, not a version"
+    fi
+    rows="${rows}${gap}"$'\x1f'"${d}"$'\x1f'"${action}@${ref}"$'\x1f'"${status}"$'\x1f'"${wf}"$'\n'
+  done
+
+  printf '%s' "$rows" | sed '/^$/d' | sort -t $'\x1f' -k1,1nr -k2,2 \
+    | while IFS=$'\x1f' read -r gap d actionref status wf; do
+        local mark="$Y"; [ "$gap" = 9999 ] && mark="$R"
+        printf "  %s∙${X} ${BD}%-24s${X} %-40s ${DIM}%-38s (%s)${X}\n" "$mark" "$d" "$actionref" "$status" "$wf"
+      done
+
+  printf "\n  ${BD}%d${X} unpinned third-party action usage%s\n\n" "${#FOUND[@]}" "$(plural "${#FOUND[@]}")"
+}
+
+# ── hunt (combined summary — alerts · deps · actions) ──────────────────────
+cmd_hunt(){
+  is_help "${1:-}" && { help_hunt; return 0; }
+  local md=0; [ "${1:-}" = "--md" ] && md=1
+  need_owner || return 1
+
+  [ "$md" = 0 ] && { printf "\n  ${BD}geri hunt${X}  ${DIM}· what needs running down · %s${X}\n" "$(date '+%H:%M')"; printf "  ${DIM}(network — a full alerts + deps + actions sweep)${X}\n\n"; }
+
+  # alerts — count + worst severity per repo
+  local -A A_CNT=() A_WORST=()
+  local a_total=0
+  while read -r d; do
+    is_exempt "$d" && continue
+    local resp; resp="$(gh api "repos/$OWNER/$d/dependabot/alerts?state=open&per_page=100" 2>/dev/null)"
+    jq -e 'type=="array"' >/dev/null 2>&1 <<<"$resp" || continue
+    local n; n=$(jq 'length' <<<"$resp"); [ "$n" -eq 0 ] && continue
+    A_CNT[$d]="$n"
+    A_WORST[$d]="$(jq -r '[.[].security_advisory.severity] as $s |
+      if ($s|index("critical")) then "critical" elif ($s|index("high")) then "high"
+      elif ($s|index("medium")) then "medium" else "low" end' <<<"$resp")"
+    a_total=$((a_total+n))
+  done < <(repos)
+
+  # deps — unmonitored repos (local) + open update PRs per repo (one search)
+  local -a UNMON=()
+  while read -r d; do
+    is_exempt "$d" && continue
+    local GD="$ROOT/$d"
+    if [ -f "$GD/.github/dependabot.yml" ] || [ -f "$GD/.github/dependabot.yaml" ]; then continue; fi
+    local manifests; manifests="$(find "$GD" -maxdepth 2 \( -type d \( -name node_modules -o -name vendor -o -name dist -o -name build -o -name .git \) -prune \) -o "${MANIFEST_FIND_EXPR[@]}" -print 2>/dev/null)"
+    [ -n "$manifests" ] && UNMON+=("$d")
+  done < <(repos)
+
+  local -A PR_CNT=()
+  local pr_total=0 repo
+  while read -r repo; do
+    [ -z "$repo" ] && continue
+    is_exempt "$repo" && continue
+    PR_CNT[$repo]=$(( ${PR_CNT[$repo]:-0} + 1 )); pr_total=$((pr_total+1))
+  done < <(gh search prs --owner "$OWNER" --state open --author "app/dependabot" --limit 200 --json repository --jq '.[].repository.name' 2>/dev/null)
+  local dep_total=$(( ${#UNMON[@]} + pr_total ))
+
+  # actions — unpinned usage count per repo (local only; skips the outdated-vs-latest lookup 'geri actions' does)
+  local -A ACT_CNT=()
+  local act_total=0
+  while read -r d; do
+    is_exempt "$d" && continue
+    local GD="$ROOT/$d" wf
+    while read -r wf; do
+      [ -z "$wf" ] && continue
+      local line
+      while IFS= read -r line; do
+        [[ "$line" =~ ^[[:space:]]*-?[[:space:]]*uses:[[:space:]]*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([A-Za-z0-9_./-]+) ]] || continue
+        local action="${BASH_REMATCH[1]}" ref="${BASH_REMATCH[2]}"
+        [[ "$action" == "$OWNER/"* ]] && continue
+        [[ "$ref" =~ ^[0-9a-f]{40}$ ]] && continue
+        ACT_CNT[$d]=$(( ${ACT_CNT[$d]:-0} + 1 )); act_total=$((act_total+1))
+      done < "$wf"
+    done < <(workflow_files "$GD")
+  done < <(repos)
+
+  local all_repos; all_repos="$(
+    { printf '%s\n' "${!A_CNT[@]}"; printf '%s\n' "${!PR_CNT[@]}"; printf '%s\n' "${!ACT_CNT[@]}"; printf '%s\n' "${UNMON[@]}"; } \
+      | sort -u | sed '/^$/d'
+  )"
+
+  if [ "$md" = 1 ]; then
+    printf '# geri hunt — %s\n\n' "$(date '+%b %-d, %Y %H:%M')"
+    printf '%d alert%s · %d outdated dep signal%s · %d unpinned action%s\n' \
+      "$a_total" "$(plural "$a_total")" "$dep_total" "$(plural "$dep_total")" "$act_total" "$(plural "$act_total")"
+    [ -z "$all_repos" ] && { printf '\nNothing to run down.\n'; return 0; }
+    while read -r d; do
+      [ -z "$d" ] && continue
+      printf '\n## %s\n' "$d"
+      [ -n "${A_CNT[$d]:-}" ] && printf -- '- %d open alert%s (worst: %s)\n' "${A_CNT[$d]}" "$(plural "${A_CNT[$d]}")" "${A_WORST[$d]}"
+      case " ${UNMON[*]:-} " in *" $d "*) printf -- '- unmonitored (manifest, no dependabot.yml)\n';; esac
+      [ -n "${PR_CNT[$d]:-}" ] && printf -- '- %d open update PR%s\n' "${PR_CNT[$d]}" "$(plural "${PR_CNT[$d]}")"
+      [ -n "${ACT_CNT[$d]:-}" ] && printf -- '- %d unpinned action usage%s\n' "${ACT_CNT[$d]}" "$(plural "${ACT_CNT[$d]}")"
+    done <<< "$all_repos"
+    return 0
+  fi
+
+  if [ -z "$all_repos" ]; then
+    printf "  ${G}✓ nothing to run down${X} ${DIM}(alerts · deps · actions all clean)${X}\n\n"; return 0
+  fi
+
+  local d
+  while read -r d; do
+    [ -z "$d" ] && continue
+    printf "\n  ${BD}%s${X}\n" "$d"
+    [ -n "${A_CNT[$d]:-}" ] && printf "    %s●${X} %d open alert%s ${DIM}(worst: %s)${X}\n" "$(sev_color "${A_WORST[$d]}")" "${A_CNT[$d]}" "$(plural "${A_CNT[$d]}")" "${A_WORST[$d]}"
+    case " ${UNMON[*]:-} " in *" $d "*) printf "    ${Y}∙${X} unmonitored ${DIM}(manifest, no dependabot.yml)${X}\n";; esac
+    [ -n "${PR_CNT[$d]:-}" ] && printf "    ${C}⑃${X} %d open update PR%s\n" "${PR_CNT[$d]}" "$(plural "${PR_CNT[$d]}")"
+    [ -n "${ACT_CNT[$d]:-}" ] && printf "    ${Y}⚓${X} %d unpinned action usage%s\n" "${ACT_CNT[$d]}" "$(plural "${ACT_CNT[$d]}")"
+  done <<< "$all_repos"
+
+  printf "\n  ${BD}%d${X} alert%s ${DIM}·${X} ${BD}%d${X} outdated dep signal%s ${DIM}·${X} ${BD}%d${X} unpinned action%s\n\n" \
+    "$a_total" "$(plural "$a_total")" "$dep_total" "$(plural "$dep_total")" "$act_total" "$(plural "$act_total")"
 }
 
 # ── per-command help ────────────────────────────────────────────────────────
@@ -240,6 +403,35 @@ help_deps(){
   printf "  open Dependabot PRs across the whole estate, the same one-call pattern as\n"
   printf "  'huginn prs'.${X}\n\n"
 }
+help_actions(){
+  printf "\n  ${BD}geri actions${X} [repo]\n\n"
+  printf "  Third-party GitHub Actions pinned to a moving tag (e.g. @v4) instead of a\n"
+  printf "  commit SHA, or pinned to a tag that's behind the action's latest release —\n"
+  printf "  the supply-chain-hygiene gap repo-conventions §3 calls for. Your own\n"
+  printf "  (%s/*) actions are excluded — the guidance is scoped to third parties.\n\n" "${OWNER:-\$GERI_OWNER}"
+  printf "  ${BD}Arguments${X}\n"
+  printf "    repo            check a single repo instead of the whole estate\n\n"
+  printf "  ${DIM}Local — a bounded scan of each repo's .github/workflows/*.yml for 'uses:'\n"
+  printf "  lines. Network — one 'gh api .../releases/latest' call per unique action found\n"
+  printf "  (deduped across the estate, so a handful of calls even on a large estate), to\n"
+  printf "  tell a merely-unpinned action apart from one that's actually behind. A ref\n"
+  printf "  that isn't version-shaped (@main, @beta) is flagged as tracking a branch or\n"
+  printf "  channel — arguably the riskiest kind, since it can change without notice.${X}\n\n"
+}
+help_hunt(){
+  printf "\n  ${BD}geri hunt${X} [--md]\n\n"
+  printf "  The combined 'what needs running down' summary — alerts, deps, and actions,\n"
+  printf "  per repo, with an estate headline. Lighter than running all three commands:\n"
+  printf "  it skips the outdated-vs-latest lookup 'geri actions' does (just counts\n"
+  printf "  unpinned usages) — run 'geri actions' for that detail.\n\n"
+  printf "  ${BD}Options${X}\n"
+  printf "    --md            emit clean Markdown to stdout instead of terminal output\n"
+  printf "                    (redirect to a file — a shareable briefing, like\n"
+  printf "                    'muninn digest --md')\n\n"
+  printf "  ${DIM}Network — a full sweep: one alerts call per repo, one PR search, and a\n"
+  printf "  local workflow scan. The most expensive geri command; the others are cheaper\n"
+  printf "  for a quick check on one dimension.${X}\n\n"
+}
 help_init(){
   printf "\n  ${BD}geri init${X} [--force]\n\n"
   printf "  Write a config file (${DIM}%s${X}) with detected defaults — your GitHub\n" "$CONFIG"
@@ -257,8 +449,7 @@ cmd_help(){
   printf "  ${DIM}hunt${X}\n"
   printf "    ${BD}alerts${X} [repo] [--flat]  open Dependabot security alerts, estate-wide\n"
   printf "    ${BD}deps${X} [repo]            outdated dependencies across the estate\n"
-  printf "  ${DIM}hunt${X} ${DIM}(not yet built — see ROADMAP.md)${X}\n"
-  printf "    ${BD}actions${X}                GitHub Actions pinned to a moving tag / outdated\n"
+  printf "    ${BD}actions${X} [repo]         GitHub Actions pinned to a moving tag / outdated\n"
   printf "    ${BD}hunt${X} [--md]            combined summary — alerts · deps · actions\n"
   printf "  ${DIM}configure${X}\n"
   printf "    ${BD}init${X} [--force]         write a geri config with detected defaults\n"
@@ -267,10 +458,11 @@ cmd_help(){
 }
 
 case "${1:-help}" in
-  init)   shift; cmd_init "$@";;
-  alerts) shift; cmd_alerts "$@";;
-  deps)   shift; cmd_deps "$@";;
+  init)    shift; cmd_init "$@";;
+  alerts)  shift; cmd_alerts "$@";;
+  deps)    shift; cmd_deps "$@";;
+  actions) shift; cmd_actions "$@";;
+  hunt)    shift; cmd_hunt "$@";;
   help|-h|--help) cmd_help;;
-  actions|hunt) cmd_notyet "$1";;
   *) printf "${R}unknown command: %s${X}\n" "$1"; cmd_help; exit 1;;
 esac
