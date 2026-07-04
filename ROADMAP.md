@@ -15,8 +15,8 @@ _What's planned for geri — check items off as they ship. Mirrors the phased pl
 - [x] Outdated dependencies / open Dependabot version-update PRs across the estate
 
 ## v0.4.0 — `actions` + `hunt`
-- [ ] GitHub Actions pinned to a moving tag or outdated, estate-wide
-- [ ] `hunt` — combined summary across alerts/deps/actions, with `--md` briefing
+- [x] GitHub Actions pinned to a moving tag or outdated, estate-wide
+- [x] `hunt` — combined summary across alerts/deps/actions, with `--md` briefing
 
 ## v0.5.0 — CI & docs
 - [ ] `shellcheck` gate in CI

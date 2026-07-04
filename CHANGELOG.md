@@ -16,3 +16,8 @@ All notable changes to geri are documented here. The format is based on
 - `geri deps` — outdated dependencies across the estate: repos with a manifest but no
   `.github/dependabot.yml` watching it ("unmonitored"), plus Dependabot's own open
   version-update PRs, oldest first.
+- `geri actions` — third-party GitHub Actions pinned to a moving tag instead of a commit SHA,
+  or pinned to a tag behind the action's latest release; a ref that isn't version-shaped
+  (`@main`, `@beta`) is flagged as tracking a branch/channel.
+- `geri hunt` — the combined "what needs running down" summary across alerts/deps/actions,
+  per repo, with an estate headline; `--md` emits a shareable Markdown briefing.
