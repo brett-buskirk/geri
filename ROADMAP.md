@@ -24,7 +24,7 @@ _What's planned for geri — check items off as they ship. Mirrors the phased pl
 - [x] `SECURITY.md`
 
 ## v1.0.0 — Release
-- [ ] Symlink install to `~/.local/bin/geri`
+- [x] Symlink install to `~/.local/bin/geri`
 - [ ] Tagged `v1.0.0`, Definition of Done met
 
 ## Deferred (not before v1.0)
