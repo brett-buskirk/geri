@@ -47,7 +47,8 @@ configure
   help                   this menu
 ```
 
-Run **`geri <command> help`** for details and options on any command.
+Run **`geri <command> help`** for details and options on any command. For a one-page reference to
+every command, option, and behavior, see the [**cheat sheet**](CHEATSHEET.md).
 
 ## How it works
 
