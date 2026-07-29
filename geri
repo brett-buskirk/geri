@@ -102,7 +102,7 @@ cmd_alerts(){
     is_exempt "$d" && continue
     checked=$((checked+1))
     local resp; resp="$(gh api "repos/$OWNER/$d/dependabot/alerts?state=open&per_page=100" 2>/dev/null)"
-    if ! jq -e 'type=="array"' >/dev/null 2>&1 <<<"$resp"; then unavailable=$((unavailable+1)); continue; fi
+    if [ -z "$resp" ] || ! jq -e 'type=="array"' >/dev/null 2>&1 <<<"$resp"; then unavailable=$((unavailable+1)); continue; fi
     local n; n=$(jq 'length' <<<"$resp")
     [ "$n" -eq 0 ] && continue
 
@@ -280,7 +280,10 @@ cmd_actions(){
 # ── hunt (combined summary — alerts · deps · actions) ──────────────────────
 cmd_hunt(){
   is_help "${1:-}" && { help_hunt; return 0; }
-  local md=0; [ "${1:-}" = "--md" ] && md=1
+  local md=0
+  for a in "$@"; do case "$a" in
+    --md) md=1;; *) printf "  ${Y}ignoring unknown option: %s${X}\n" "$a";;
+  esac; done
   need_owner || return 1
 
   [ "$md" = 0 ] && { printf "\n  ${BD}geri hunt${X}  ${DIM}· what needs running down · %s${X}\n" "$(date '+%H:%M')"; printf "  ${DIM}(network — a full alerts + deps + actions sweep)${X}\n\n"; }
@@ -291,6 +294,7 @@ cmd_hunt(){
   while read -r d; do
     is_exempt "$d" && continue
     local resp; resp="$(gh api "repos/$OWNER/$d/dependabot/alerts?state=open&per_page=100" 2>/dev/null)"
+    [ -z "$resp" ] && continue
     jq -e 'type=="array"' >/dev/null 2>&1 <<<"$resp" || continue
     local n; n=$(jq 'length' <<<"$resp"); [ "$n" -eq 0 ] && continue
     A_CNT[$d]="$n"

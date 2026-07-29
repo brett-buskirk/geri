@@ -10,6 +10,13 @@ All notable changes to geri are documented here. The format is based on
 - **`CHEATSHEET.md`** — a one-page reference to every command, alias, option, and behavior, linked from
   the README.
 
+### Fixed
+- `alerts`/`hunt` — a `gh api .../dependabot/alerts` call that comes back completely empty (as opposed
+  to a JSON error object, e.g. a total `gh` failure) is now counted as "unavailable" instead of being
+  silently misread as zero alerts while spewing `integer expression expected` errors to stderr.
+- `hunt` now warns on an unknown flag (`ignoring unknown option: …`) like every other command, instead
+  of silently ignoring it.
+
 ## [1.0.0] - 2026-07-04
 
 ### Added
